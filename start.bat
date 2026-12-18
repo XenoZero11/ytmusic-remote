@@ -1,10 +1,10 @@
 @echo off
-title YouTube Music Remote Server
+title YT Music Remote - Desktop Server
 color 0A
 cls
 
 echo ======================================================
-echo    YOUTUBE MUSIC REMOTE CONTROL SERVER
+echo    YT MUSIC REMOTE - DESKTOP SERVER
 echo ======================================================
 echo.
 
@@ -18,14 +18,26 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
-if not exist "node_modules" (
+if not exist "node_modules\.bin\tsx.cmd" (
     echo [INFO] Installing required dependencies...
     call npm install
+    if errorlevel 1 (
+        echo [ERROR] npm install failed.
+        pause
+        exit /b 1
+    )
     echo.
 )
 
-echo [INFO] Starting server...
-echo.
-node server.js
+if defined PORT (
+    set "SERVER_PORT=%PORT%"
+) else (
+    set "SERVER_PORT=8765"
+)
 
+echo [INFO] Starting server on http://localhost:%SERVER_PORT% (Ctrl+C to stop)...
+echo.
+call node_modules\.bin\tsx.cmd src\index.ts
+echo.
+echo [INFO] Server stopped.
 pause
