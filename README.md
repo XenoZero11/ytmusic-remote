@@ -1,116 +1,216 @@
-# 🎵 YouTube Music Mobile Remote (Spotify-Connect Style)
+# YT Music Remote
 
-> Control YouTube Music playing on your desktop browser directly from your phone — **from anywhere in the world, on any network, with zero server configuration**.
+Control YouTube Music playing in your desktop Chrome browser from a native Android app over your local network.
 
-[![GitHub Actions](https://img.shields.io/badge/GitHub%20Pages-Automated%20Deploy-green?logo=github)](https://github.com)
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Ready%20for%20Publishing-blue?logo=googlechrome)](https://chrome.google.com/webstore)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+The project has three main parts:
 
----
-
-## ✨ Features
-
-- **No Same-Network Requirement**: Works seamlessly whether your phone is on 5G/4G cellular, office Wi-Fi, or home Wi-Fi. No ports to forward, no firewall barriers, and no local Node.js server needed by your users.
-- **Instant QR Pairing**: Open YouTube Music, click the extension icon, and scan the QR code with your phone camera. You're paired in less than a second.
-- **Spotify-like Mobile UI**:
-  - Live album artwork with dynamic ambient lighting glow.
-  - Real-time track title, artist name, and album information.
-  - Interactive progress bar with live scrubbing/seeking.
-  - Play, Pause, Next track, Previous track.
-  - Volume slider with one-tap mute/unmute.
-  - Like (Thumbs Up) and Dislike (Thumbs Down) controls.
-  - Shuffle and Repeat toggles.
-  - Screen wake-lock (keeps your phone screen awake while music is playing).
-  - Tactile haptic feedback when tapping buttons.
-- **PWA Ready**: Tap "Add to Home Screen" on iOS Safari or Android Chrome to use it like a native mobile app!
-- **Store-Ready**: Designed for zero-friction distribution on the Chrome Web Store.
+- **Android app** (`android/`) - Kotlin + Jetpack Compose remote with live Now Playing, search, library, playlists and settings.
+- **Desktop server** (`server/`) - Node.js/TypeScript REST + WebSocket bridge on port `8765`, backed by a Python bridge (`ytmusicapi` + `yt-dlp`).
+- **Chrome extension** (`extension/`) - Manifest V3 extension that reads and controls the `music.youtube.com` tab and forwards the desktop session cookie to the local server.
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
 ```
-┌─────────────────────────────────┐           ┌─────────────────────────────────┐
-│     Desktop Google Chrome       │           │          Mobile Phone           │
-│                                 │           │   (Safari / Chrome / Android)   │
-│  [music.youtube.com]            │           │                                 │
-│        ▲                        │           │    [Spotify-style Web App]      │
-│        │ DOM / MediaSession     │           │                                 │
-│  [Extension Content Script]     │           │                                 │
-│        ▲                        │           │                                 │
-│        │ Chrome Runtime Port    │           │                                 │
-│  [Extension Background Worker]  │           │                                 │
-└────────┼────────────────────────┘           └────────────────┼────────────────┘
-         │                                                     │
-         │ Secure WebSocket (WSS)                              │ Secure WebSocket (WSS)
-         └───────────────────────► [ Cloud Relay ] ◄───────────┘
-                                   (HiveMQ / EMQX)
+Desktop Chrome (music.youtube.com)
+  |-- Chrome extension (content script <-> background service worker)
+  |       WebSocket /ws/control?role=extension&roomId=ytm_xxxxxx
+  |       HTTP cookie header for search / library / playback
+  v
+Local server (Express REST + WebSocket, default port 8765)
+  |-- Python bridge (JSON lines): ytmusicapi + yt-dlp
+  v
+Android app (WebSocket /ws/control?role=mobile&roomId=ytm_xxxxxx + REST /api/*)
 ```
 
-1. **Chrome Extension (Manifest V3)**: Injected into `music.youtube.com`. Reads player state directly from DOM & MediaSession API, listens for phone commands, and bridges to the cloud broker over secure WebSockets (`wss://`).
-2. **Cloud Relay Broker**: Free, high-speed, enterprise-grade MQTT over WSS broker. Routes encrypted messages between desktop and mobile with ultra-low latency (~20ms).
-3. **Hosted Mobile Web App (`web-app/`)**: Static client-side app hosted on GitHub Pages or Vercel. Reads `#room=<roomId>` from the scanned QR code and connects to the same cloud room.
+1. The extension creates a room ID (`ytm_xxxxxx`) and connects to the local server on `http://127.0.0.1:8765`.
+2. The server exposes `/api/pairing` with the PC's LAN address. The extension popup renders a QR code containing `http://<LAN-IP>:8765/#room=ytm_xxxxxx`.
+3. The Android app pairs by scanning that QR code or by entering the desktop address and room ID manually.
+4. Playback state flows to the phone over WebSocket; search, library, playlist and stream requests go through REST to the local server and Python bridge.
 
 ---
 
-## 🚀 Quick Start (Testing Locally in Chrome)
+## Features
 
-### Step 1: Load the Extension in Chrome
-1. In Chrome, open `chrome://extensions`.
-2. Turn ON **"Developer mode"** in the top-right corner.
-3. Click **"Load unpacked"** in the top-left.
-4. Select the `extension/` folder inside this repository:
-   ```
-   C:\Users\dexter\.gemini\antigravity\scratch\ytmusic-remote\extension
-   ```
-
-### Step 2: Open YouTube Music
-1. Navigate to [music.youtube.com](https://music.youtube.com) and play any song.
-2. Click the **YT Music Remote** extension icon in your Chrome toolbar.
-3. You will see:
-   - `Cloud Relay: Connected (Global)`
-   - `YouTube Music Tab: Tab Connected`
-   - A generated QR Code and Room Code.
-
-### Step 3: Scan with your Phone
-1. Scan the QR code using your phone's camera.
-2. The Spotify-like remote will load on your phone and immediately sync playback with your desktop!
+- **Pairing** - QR scan or manual address + room ID.
+- **Now Playing** - live track/artist/artwork and playback state over WebSocket.
+- **Playback controls** - play/pause, next/previous, seek, volume/mute, like/dislike, shuffle, repeat, queue and start radio.
+- **Search** - Songs and Videos with debounce, pagination and search history. Other filter chips are not fully supported yet (see Known limitations).
+- **Library** - Liked Songs, Playlists, playlist creation and playlist detail (play, shuffle, reorder and remove tracks).
+- **Settings** - server URL override, save and reconnect, clear cache, log out, version and open-source licenses.
+- **Local cache** - Room stores search history and cached data for offline fallback.
 
 ---
 
-## 🌐 Deploying to GitHub & GitHub Pages
+## Requirements
 
-To make the web app accessible to anyone in the world:
-
-1. Create a new repository on [GitHub](https://github.com/new) named `ytmusic-remote`.
-2. Push this project to your repository:
-   ```bash
-   git remote add origin https://github.com/<YOUR-USERNAME>/ytmusic-remote.git
-   git branch -M main
-   git push -u origin main
-   ```
-3. Enable GitHub Pages:
-   - On GitHub, go to your repository **Settings → Pages**.
-   - Under **Build and deployment → Source**, choose **GitHub Actions**.
-   - The included workflow (`.github/workflows/deploy.yml`) will automatically publish the mobile app to:
-     `https://<YOUR-USERNAME>.github.io/ytmusic-remote`
-4. Set your GitHub Pages URL in the extension:
-   - Click the extension icon in Chrome → Click the **Gear icon (⚙️)** in the top right.
-   - Enter your GitHub Pages URL: `https://<YOUR-USERNAME>.github.io/ytmusic-remote`
-   - Click **Save**. All generated QR codes will now point to your live hosted web app!
+- **Node.js** (tested with v26.14.0) and npm
+- **Python 3** (tested with 3.14.11) with dependencies from `server/python/requirements.txt`
+- **Chrome / Chromium 116+** for the extension
+- **Android Studio JBR / JDK** and Android SDK 37 to build the Android app (minSdk 24, targetSdk 37)
+- Phone and PC on the same Wi-Fi/LAN (or `adb reverse` when using an emulator)
 
 ---
 
-## 🛍️ Publishing to the Chrome Web Store
+## Quick Start
 
-1. Zip the contents of the `extension/` folder (ensure `manifest.json` is at the root of the ZIP).
-2. Go to the [Chrome Developer Dashboard](https://chrome.google.com/webstore/devconsole).
-3. Pay the one-time $5 Google developer registration fee (if not already registered).
-4. Click **"New Item"** and upload your ZIP file.
-5. Add description, promotional screenshots (we provide 16x16, 48x48, 128x128 icons in `extension/icons/`), and submit for review!
+### 1. Install server dependencies
+
+From the project root:
+
+```powershell
+cd server
+npm install
+python -m pip install -r python\requirements.txt
+```
+
+### 2. Start the desktop server
+
+Windows shortcuts from the project root:
+
+```powershell
+.\start.ps1
+```
+
+or double-click `start.bat`. Both scripts install `node_modules` when missing and run `server/src/index.ts` with `tsx`.
+
+Manual alternative:
+
+```powershell
+cd server
+npm run dev
+```
+
+For a compiled build:
+
+```powershell
+cd server
+npm run build
+npm start
+```
+
+The server listens on `http://localhost:8765` by default. Verify it with:
+
+```powershell
+Invoke-WebRequest http://localhost:8765/api/health
+```
+
+### 3. Load the Chrome extension
+
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select the `extension/` folder in this repository.
+4. Open <https://music.youtube.com> and log in. Keep the tab open.
+5. Click the **YT Music Remote** extension icon. It shows a status indicator and a QR code once the server is reachable and the YouTube Music tab is connected.
+
+The extension connects to `http://127.0.0.1:8765` by default. The status indicator means:
+
+- **Red** - YouTube Music tab is not open, or the local server is unreachable.
+- **Yellow** - Server and tab are connected, but no phone is connected yet.
+- **Green** - A phone is connected.
+
+### 4. Build and install the Android app
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+cd android
+.\gradlew.bat :app:assembleDebug --no-daemon --console=plain
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+Open the app, then either scan the QR code from the extension popup or enter the desktop address and room ID manually.
+
+For an Android emulator using the PC's local server:
+
+```powershell
+adb -s emulator-5554 reverse tcp:8765 tcp:8765
+```
+
+Then enter `127.0.0.1:8765` as the desktop address (the room ID is the one shown in the QR / stored by the extension). If a physical phone cannot reach the PC, allow Node.js through Windows Firewall on a private network for port `8765`.
+
+Manual room ID lookup (extension service worker DevTools console):
+
+```js
+chrome.storage.local.get('roomId', console.log)
+```
 
 ---
 
-## 📄 License
+## Configuration
 
-MIT License — feel free to modify and share!
+Server environment variables (`server/src/config.ts`):
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8765` | HTTP + WebSocket port. The extension and Android pairing must use the same port. |
+| `PYTHON_PATH` | `python` | Python interpreter used for `server/python/ytmusic_bridge.py`. On Windows use `python`, not `python3`. |
+| `COOKIE_TTL_MS` | `3600000` | How long a cookie header from the extension is trusted. |
+| `WS_PING_INTERVAL_MS` | `8000` | WebSocket ping interval. |
+| `WS_PONG_TIMEOUT_MS` | `20000` | Drop a WebSocket client after this much silence. |
+| `LOG_LEVEL` | `info` | Server log level. |
+
+---
+
+## Tests and Verification
+
+### Server
+
+```powershell
+cd server
+npm test
+npx tsc --noEmit
+```
+
+Current suite: 18 test suites / 161 tests.
+
+### Chrome extension
+
+```powershell
+cd extension
+npm test
+```
+
+Current suite: 17 tests (`node --test tests/`).
+
+### Android
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-daemon --console=plain
+```
+
+Current suite: 28 test suites / 317 tests. The debug APK is written to `android\app\build\outputs\apk\debug\app-debug.apk`.
+
+Instrumented E2E tests require a running emulator (`.\gradlew.bat :app:connectedDebugAndroidTest`). That task uninstalls the app after the test run, so reinstall the APK and pair again afterwards.
+
+---
+
+## Project Structure
+
+```
+android/          Native Android app (Kotlin, Jetpack Compose, Hilt, Retrofit, Room, Media3)
+  app/src/main/   App code, resources and manifest
+  app/src/test/   JVM unit tests
+  app/src/androidTest/ Instrumented E2E tests
+extension/        Chrome extension (Manifest V3, no npm dependencies)
+server/           Node.js/TypeScript desktop server
+  src/            Express app, REST routes, WebSocket control server, Python bridge client
+  python/         ytmusic_bridge.py and requirements.txt (ytmusicapi + yt-dlp)
+  tests/          Jest unit and integration tests
+web-app/          Legacy cloud MQTT web client from the earlier version (not used by the current local-server flow)
+docs/superpowers/ Architecture plans and API contract specs
+start.ps1 / start.bat  Windows launcher for the desktop server
+```
+
+---
+
+## Known Limitations
+
+- **Search filters Artists / Albums / Playlists** are not fully supported yet. The server contract currently normalizes song results only, so those filters surface an error in the Android app.
+- **Library Artists / Albums tabs** are placeholders; the library API does not expose those lists yet.
+- **Real cookie verification** of library contents and playlist saving requires the extension to be loaded in Chrome with a logged-in YouTube Music tab.
+- **Stream URL expiry (HTTP 403)** does not auto-refetch yet; re-tap the track to request a fresh stream URL.
+- **Offline command queueing** is intentionally not implemented; commands fail fast while the WebSocket is disconnected.
+- **Legacy files** (`server/server.js`, `server/public/`, `web-app/`, `ytmusic-remote-extension.zip`) belong to the older cloud-relay version and are not used by the current local-server setup.
